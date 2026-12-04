@@ -17,3 +17,4 @@ export { default as FigureJugglingShieldWithCheckmark } from "./FigureJugglingSh
 export { default as FigureWithEnvelope } from "./FigureWithEnvelope";
 export { default as FigureChristmasPresent } from "./FigureChristmasPresent";
 export { default as HalloweenFigure } from "./HalloweenFigure";
+export { default as FigureHoliday } from "./FigureHoliday";

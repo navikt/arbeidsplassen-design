@@ -14,7 +14,8 @@ import {
     WavingFigureRed,
     WorriedFigure,
     HalloweenFigure,
-    FigureChristmasPresent
+    FigureChristmasPresent,
+    FigureHoliday
 } from "@navikt/arbeidsplassen-react";
 
 const meta = {
@@ -42,6 +43,7 @@ export const Default: Story = {
             <FigureWithEnvelope />
             <HalloweenFigure />
             <FigureChristmasPresent />
+            <FigureHoliday />
         </HStack>
     ),
 };
