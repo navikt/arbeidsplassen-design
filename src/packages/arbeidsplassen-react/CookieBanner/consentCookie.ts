@@ -34,7 +34,22 @@ export type LegacyConsent = {
 };
 
 /** ---------- Zod schema ---------- */
-const isoDatetime = z.string().refine((s) => !Number.isNaN(Date.parse(s)), { message: "Invalid ISO date" });
+/** Tillatt klokkeskjevhet mellom klient og server når vi avviser tidsstempler i fremtiden. */
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const DAY_MS = 86_400_000;
+
+/**
+ * Streng ISO 8601 (samme format som `Date#toISOString`) og ikke i fremtiden.
+ * Tidsstempler i fremtiden avvises fordi `updatedAt` styrer når samtykket utløper.
+ */
+export const isValidConsentTimestamp = (s: string, now: number = Date.now()): boolean => {
+    const ms = Date.parse(s);
+    if (Number.isNaN(ms)) return false;
+    if (new Date(ms).toISOString() !== s) return false;
+    return ms <= now + MAX_CLOCK_SKEW_MS;
+};
+
+const isoDatetime = z.string().refine((s) => isValidConsentTimestamp(s), { message: "Invalid ISO date" });
 
 const ConsentV2Schema = z.object({
     version: z.literal(2),
@@ -135,56 +150,93 @@ const migrateLegacyToV2 = (legacy: LegacyConsent): ConsentV2 => ({
     state: { userActionTaken: legacy.userActionTaken },
 });
 
+/** ---------- Utløp ---------- */
+
+/**
+ * Samtykket utløper et fast antall dager etter brukerens siste aktive valg (`updatedAt`).
+ * Lesing og normalisering skal aldri forlenge levetiden.
+ */
+export const consentExpiresAt = (consent: ConsentCookie, days: number = CONSENT_COOKIE_MAX_AGE_DAYS): Date =>
+    new Date(Date.parse(consent.timestamp.updatedAt) + days * DAY_MS);
+
+export const isConsentExpired = (
+    consent: ConsentCookie,
+    now: number = Date.now(),
+    days: number = CONSENT_COOKIE_MAX_AGE_DAYS,
+): boolean => consentExpiresAt(consent, days).getTime() <= now;
+
 /** ---------- Parse + normalisering ---------- */
-export const parseConsentCookie = (raw: string | undefined): ConsentCookie | null => {
-    if (!raw) return null;
+type ParseResult = { consent: ConsentCookie; migrated: boolean };
+
+const parseWithSource = (raw: string): ParseResult | null => {
     const data = tryJsonParse(raw);
     if (!data) return null;
 
     const v2 = ConsentV2Schema.safeParse(data);
-    if (v2.success) return v2.data;
+    if (v2.success) return { consent: v2.data, migrated: false };
 
     const v1 = ConsentV1Schema.safeParse(data);
     if (v1.success) {
-        const migrated = migrateV1ToV2(v1.data);
-        const validated = ConsentV2Schema.safeParse(migrated);
-        return validated.success ? validated.data : null;
+        const validated = ConsentV2Schema.safeParse(migrateV1ToV2(v1.data));
+        return validated.success ? { consent: validated.data, migrated: true } : null;
     }
 
     if (isLegacy(data)) {
-        const migrated = migrateLegacyToV2(data);
-        const validated = ConsentV2Schema.safeParse(migrated);
-        return validated.success ? validated.data : null;
+        const validated = ConsentV2Schema.safeParse(migrateLegacyToV2(data));
+        return validated.success ? { consent: validated.data, migrated: true } : null;
     }
 
     return null;
+};
+
+export const parseConsentCookie = (raw: string | undefined): ConsentCookie | null => {
+    if (!raw) return null;
+    return parseWithSource(raw)?.consent ?? null;
 };
 
 /** ---------- Public API ---------- */
 
-/** Leser og validerer samtykke-cookien (alltid V2 ut). */
+const deleteConsentCookie = (): void => {
+    writeBrowserCookie({
+        name: CONSENT_COOKIE_NAME,
+        value: "",
+        expiresAt: new Date(0),
+        path: "/",
+        sameSite: "Lax",
+    });
+};
+
+/**
+ * Leser og validerer samtykke-cookien (alltid V2 ut).
+ * Utløpt samtykke slettes og gir `null`. Cookien skrives bare tilbake ved migrering fra V1/legacy,
+ * og da med uendret utløp.
+ */
 export const readConsent = (): ConsentCookie | null => {
     const raw = readRawCookie(CONSENT_COOKIE_NAME);
     if (!raw) return null;
 
-    // Forsøk V2 / V1 / Legacy i ett
-    const parsed = parseConsentCookie(raw);
-    if (parsed) {
-        // Hvis innholdet ikke var V2 opprinnelig: skriv tilbake som V2 for å normalisere
-        writeConsent(parsed);
-        return parsed;
+    const result = parseWithSource(raw);
+    if (!result) return null;
+
+    if (isConsentExpired(result.consent)) {
+        deleteConsentCookie();
+        return null;
     }
 
-    return null;
+    if (result.migrated) writeConsent(result.consent);
+    return result.consent;
 };
 
-/** Skriver komplett ConsentV2 til cookie (overstyrer hele objektet). */
+/**
+ * Skriver komplett ConsentV2 til cookie (overstyrer hele objektet).
+ * Utløpet regnes fra `timestamp.updatedAt`, ikke fra skrivetidspunktet.
+ */
 export const writeConsent = (consent: ConsentCookie, days: number = CONSENT_COOKIE_MAX_AGE_DAYS): void => {
     const payload = JSON.stringify(consent);
     writeBrowserCookie({
         name: CONSENT_COOKIE_NAME,
         value: payload,
-        days,
+        expiresAt: consentExpiresAt(consent, days),
         path: "/",
         sameSite: "Lax",
     });
@@ -254,8 +306,15 @@ export const readConsentFromCookieHeader = (cookieHeader: string | null | undefi
     const hit = parts.find((p) => p.startsWith(`${CONSENT_COOKIE_NAME}=`));
     if (!hit) return null;
 
-    const raw = decodeURIComponent(hit.slice(CONSENT_COOKIE_NAME.length + 1));
-    return parseConsentCookie(raw);
+    let raw: string;
+    try {
+        raw = decodeURIComponent(hit.slice(CONSENT_COOKIE_NAME.length + 1));
+    } catch {
+        return null;
+    }
+    const consent = parseConsentCookie(raw);
+    if (!consent || isConsentExpired(consent)) return null;
+    return consent;
 };
 
 export const makeSetCookieHeader = (
@@ -274,8 +333,9 @@ export const makeSetCookieHeader = (
     const secureFlag = typeof opts?.secure === "boolean" ? opts.secure : mustSecure ? true : isHttps;
 
     const value = encodeURIComponent(JSON.stringify(consent));
-    const maxAge = Math.round(maxAgeDays * 86400);
-    const expires = new Date(Date.now() + maxAge * 1000).toUTCString();
+    const expiresAt = consentExpiresAt(consent, maxAgeDays);
+    const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
+    const expires = expiresAt.toUTCString();
 
     const parts = [
         `${CONSENT_COOKIE_NAME}=${value}`,
