@@ -34,6 +34,14 @@ export default defineConfig({
         projects: [
             {
                 extends: true,
+                test: {
+                    name: "unit",
+                    environment: "jsdom",
+                    include: ["src/**/*.test.ts"],
+                },
+            },
+            {
+                extends: true,
                 plugins: [
                     storybookTest({ configDir: path.resolve(__dirname, ".storybook") }),
                 ],

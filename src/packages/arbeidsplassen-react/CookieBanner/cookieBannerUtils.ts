@@ -1,11 +1,11 @@
 import {
-    CONSENT_COOKIE_NAME,
     CONSENT_COOKIE_MAX_AGE_DAYS,
     type ConsentCookie as V2Consent,
     readConsent,
     writeConsent,
     readConsentFromCookieHeader,
     makeSetCookieHeader,
+    isValidConsentTimestamp,
     CONSENT_VERSION,
 } from "./consentCookie";
 
@@ -26,7 +26,6 @@ export type ConsentValues = {
 };
 
 /** --- Konstanter --- */
-const consentCookieName = CONSENT_COOKIE_NAME;
 const CURRENT_VERSION = CONSENT_VERSION;
 
 /** --- Mapper mellom V2 og UI-shape --- */
@@ -59,10 +58,6 @@ const legacyToV2 = (legacy: ConsentData): V2Consent => ({
 const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null;
 const isBoolean = (v: unknown): v is boolean => typeof v === "boolean";
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const isValidISOString = (s: string): boolean => {
-    const d = new Date(s);
-    return Number.isFinite(d.getTime()) && d.toISOString() === s;
-};
 
 /**
  * Validerer UI-shape. `surveys` kan mangle i gamle cookies – da tolkes den som false.
@@ -81,8 +76,8 @@ function validateConsentDataLoose(input: unknown): input is ConsentData {
     if (!isObject(meta)) return false;
 
     const m = meta as Record<string, unknown>;
-    if (typeof m.createdAt !== "string" || !isValidISOString(m.createdAt)) return false;
-    if (typeof m.updatedAt !== "string" || !isValidISOString(m.updatedAt)) return false;
+    if (typeof m.createdAt !== "string" || !isValidConsentTimestamp(m.createdAt)) return false;
+    if (typeof m.updatedAt !== "string" || !isValidConsentTimestamp(m.updatedAt)) return false;
     if (!isNumber(m.version) || !Number.isInteger(m.version) || (m.version as number) < 0) return false;
 
     return true;
@@ -111,25 +106,6 @@ const makeDefaultConsentData = (nowISO: string = new Date().toISOString()): Cons
     meta: { createdAt: nowISO, updatedAt: nowISO, version: CURRENT_VERSION },
 });
 
-function parseLegacyCookieValue(raw: string): ConsentData | null {
-    try {
-        const decoded = decodeURIComponent(raw);
-        const parsed = JSON.parse(decoded) as unknown;
-        if (!validateConsentDataLoose(parsed)) return null;
-        return normalizeLegacy(parsed);
-    } catch {
-        return null;
-    }
-}
-
-function readCookieFromString(allCookies: string, name: string): string | null {
-    const parts = allCookies.split(";").map((c) => c.trim());
-    for (const part of parts) {
-        if (part.startsWith(`${name}=`)) return part.slice(name.length + 1);
-    }
-    return null;
-}
-
 /** Skriver UI-shape (legacy) til cookie, men via V2 motor. */
 export function setCookie(value: ConsentData, days: number = CONSENT_COOKIE_MAX_AGE_DAYS): void {
     if (typeof document === "undefined") return;
@@ -144,17 +120,9 @@ export function setCookie(value: ConsentData, days: number = CONSENT_COOKIE_MAX_
  */
 export function getCookie(cookies?: string | null): ConsentData | null {
     if (typeof cookies === "string") {
-        // V2 først
+        // Håndterer V2, V1 og legacy, og gir null for utløpt samtykke
         const v2 = readConsentFromCookieHeader(cookies);
-        if (v2) return v2ToLegacy(v2);
-
-        // Fallback: gammel legacy i header
-        const raw = readCookieFromString(cookies, consentCookieName);
-        if (raw) {
-            const legacy = parseLegacyCookieValue(raw);
-            if (legacy) return legacy;
-        }
-        return null;
+        return v2 ? v2ToLegacy(v2) : null;
     }
 
     // Klient
