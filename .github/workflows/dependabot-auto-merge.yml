@@ -36,8 +36,12 @@ jobs:
           NPM_AUTH_TOKEN: ${{ secrets.READER_TOKEN }}
       - name: Build workspace
         run: pnpm --filter @navikt/arbeidsplassen-react build
-      - name: Build
-        run: pnpm build
+      - name: Typecheck
+        run: pnpm types
+      - name: Unit tests
+        run: pnpm test:unit
+      - name: Build storybook
+        run: pnpm build-storybook
 
   dependabot:
     runs-on: ubuntu-latest
@@ -54,7 +58,7 @@ jobs:
           (steps.metadata.outputs.update-type != 'version-update:semver-major' ||
           steps.metadata.outputs.package-ecosystem == 'github_actions') &&
           steps.metadata.outputs.package-ecosystem != 'docker'
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: gh pr merge --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
