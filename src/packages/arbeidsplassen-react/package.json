@@ -41,7 +41,7 @@
     "devDependencies": {
         "@navikt/ds-react": "^8.23.1",
         "@babel/cli": "^7.28.6",
-        "@babel/core": "^7.29.0",
+        "@babel/core": "^7.29.21",
         "@babel/preset-env": "^7.29.3",
         "@babel/preset-react": "^7.28.5",
         "@babel/preset-typescript": "^7.28.5",
