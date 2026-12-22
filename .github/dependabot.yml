@@ -16,8 +16,40 @@ updates:
       timezone: "Europe/Oslo"
     registries:
       - npm-github
+    open-pull-requests-limit: 25
     cooldown:
       default-days: 3
+    groups:
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "06:30"
+      timezone: "Europe/Oslo"
+    cooldown:
+      default-days: 3
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "06:30"
+      timezone: "Europe/Oslo"
+    cooldown:
+      default-days: 3
+    groups:
+      docker:
+        patterns:
+          - "*"
