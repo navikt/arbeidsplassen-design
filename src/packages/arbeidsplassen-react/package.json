@@ -52,7 +52,7 @@
         "zod": "^4.4.2"
     },
     "dependencies": {
-        "@navikt/aksel-icons": "^8.23.1",
+        "@navikt/aksel-icons": "^8.24.0",
         "@babel/polyfill": "^7.12.1"
     }
 }
